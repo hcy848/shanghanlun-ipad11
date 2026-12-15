@@ -1,0 +1,78 @@
+name: Build iPadOS 26 unsigned IPA (Liquid Glass)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Build for iPad (iOS 26 SDK, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project ShanghanRecitation.xcodeproj \
+            -scheme ShanghanRecitation \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      - name: Verify MinimumOSVersion == 26
+        run: |
+          set -e
+          APP="build/Build/Products/Release-iphoneos/ShanghanRecitation.app"
+          MIN=$(/usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist")
+          echo "MinimumOSVersion=$MIN"
+          case "$MIN" in 26.*) echo "OK: 兼容 iPadOS 26 / Liquid Glass";; *) echo "::error::部署目标不是 iOS 26: $MIN"; exit 1;; esac
+
+      - name: Package unsigned IPA
+        if: success()
+        run: |
+          set -euo pipefail
+          APP_PATH="build/Build/Products/Release-iphoneos/ShanghanRecitation.app"
+          test -d "$APP_PATH"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string ShanghanRecitation" "$APP_PATH/Info.plist" 2>/dev/null || true
+          EXEC=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_PATH/Info.plist" 2>/dev/null || true)
+          echo "CFBundleExecutable=$EXEC"
+          test -n "$EXEC"
+          mkdir -p ipa/Payload
+          cp -R "$APP_PATH" ipa/Payload/
+          (cd ipa && /usr/bin/zip -qry ../ShanghanRecitation-iPadOS26-unsigned.ipa Payload)
+
+      - name: Upload build log even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iPad11-build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload unsigned IPA
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShanghanRecitation-iPadOS26-unsigned-ipa
+          path: ShanghanRecitation-iPadOS26-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
